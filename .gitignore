@@ -32,3 +32,6 @@ build/
 install/
 log/
 cmake-build-*/
+
+# Downloaded/converted motion data (regenerate with cloud/prepare_motion.py)
+motions/
