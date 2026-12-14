@@ -1,0 +1,34 @@
+# OS / editor
+.DS_Store
+.vscode/
+.idea/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.egg-info/
+
+# Secrets (never commit)
+.env
+*.key
+wandb/settings
+
+# Experiment outputs (use W&B artifacts or Git LFS for files worth sharing)
+wandb/
+runs/
+outputs/
+checkpoints/
+*.ckpt
+*.pt
+*.pth
+*.npz
+*.mp4
+*.gif
+
+# C++ / ROS 2 build
+build/
+install/
+log/
+cmake-build-*/
