@@ -1,13 +1,16 @@
-"""Sanity check for a cloud session: GPU visible to JAX, G1 envs registered."""
-import jax
+"""Sanity check for a cloud session: GPUs visible to PyTorch and Warp, G1 tracking task importable."""
+import torch
 
-print("JAX devices:", jax.devices())
-assert any(d.platform == "gpu" for d in jax.devices()), (
-    "JAX does not see a GPU. Install a CUDA-enabled jax build and rerun."
-)
+print("torch", torch.__version__, "| CUDA available:", torch.cuda.is_available())
+assert torch.cuda.is_available(), "PyTorch does not see a GPU. Enable a GPU accelerator and rerun."
+for i in range(torch.cuda.device_count()):
+    print(f"  cuda:{i}", torch.cuda.get_device_name(i))
 
-from mujoco_playground import registry
+import warp as wp
 
-g1_envs = [name for name in registry.ALL_ENVS if "G1" in name]
-print("G1 environments:", g1_envs)
-assert g1_envs, "No G1 environments found in this Playground version."
+wp.init()
+print("Warp CUDA devices:", [str(d) for d in wp.get_cuda_devices()])
+
+import mujoco_playground.tasks.whole_body.tracking as tracking
+
+print("G1 whole-body tracking task importable:", tracking.__name__)
