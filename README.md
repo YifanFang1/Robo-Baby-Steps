@@ -5,7 +5,7 @@ Train a humanoid to walk in simulation, speed up training and inference with cus
 Software and simulation only. Home base is a Mac (MuJoCo, control, C++/ROS 2 in arm64 Docker). Large training runs and kernel benchmarks run on free cloud GPUs (Colab/Kaggle); every benchmark records the GPU model.
 
 ## Milestones
-- [ ] 1. Baseline: reproduce the MuJoCo Playground G1 walking policy (fixed seeds, config in version control)
+- [x] 1. Baseline: G1 tracks a 15 s LAFAN1 walking clip (MuJoCo Playground G1WholeBodyTracking); 10 s play-mode episodes with no early termination. Train: `cloud/train_g1_walk.sh`, evaluate: `train/eval_tracking.py`
 - [ ] 2. Robustness: pushes, uneven terrain, domain randomization, success rate on a defined test suite
 - [ ] 3. Control baseline: LQR or MPC on the Menagerie G1, compared against the RL policy
 - [ ] 4. Profile: ranked bottleneck list for training and inference
