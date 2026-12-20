@@ -130,6 +130,7 @@ class RoughResetter(v1.VelocityCommandResetter):
     else:
       self.levels = torch.randint(0, self._max_init + 1, (n,), generator=g).to(d)
     self.spawn_xy = torch.zeros(n, 2, device=d)
+    self._last_xy = torch.zeros(n, 2, device=d)  # robot xy on the latest step
     self.alive_time = torch.zeros(n, device=d)
     self._started = torch.zeros(n, dtype=torch.bool, device=d)
     self._torso_id = int(sim.mj_model.body(self._torso_body).id)
@@ -150,7 +151,9 @@ class RoughResetter(v1.VelocityCommandResetter):
 
     # Curriculum: judge last episode before the robot is moved.
     if self._curriculum:
-      walked = (data.qpos[:, fq:fq + 2].float() - self.spawn_xy).norm(dim=1)
+      # The framework has already reset qpos to the model default before on_reset runs,
+      # so use the position recorded on the episode's last step (see on_step).
+      walked = (self._last_xy - self.spawn_xy).norm(dim=1)
       # Judge against the full episode (legged_gym rule), not the time survived: a robot
       # that falls early covers little ground and moves down, instead of being excused.
       expected = self._producer().command[:, :2].norm(dim=1) * self._episode_s
@@ -173,6 +176,7 @@ class RoughResetter(v1.VelocityCommandResetter):
     mask = env_mask.unsqueeze(1)
     data.qpos[:, fq:fq + 3] = torch.where(mask, root.to(data.qpos.dtype), data.qpos[:, fq:fq + 3])
     self.spawn_xy = torch.where(mask, xy, self.spawn_xy)
+    self._last_xy = torch.where(mask, xy, self._last_xy)
     self.alive_time = torch.where(env_mask, 0.0, self.alive_time)
     self._started = self._started | env_mask
     self._producer().terrain_level[:] = self.levels.float()
@@ -188,6 +192,7 @@ class RoughResetter(v1.VelocityCommandResetter):
       return
     n, d = self._env.nworld, self.levels.device
     self.alive_time += self._dt
+    self._last_xy = self._env.device_layer.sim.data.qpos[:, self._fq:self._fq + 2].float().clone()
     if self._force_max <= 0:
       return
     # Sustained push: wait, then hold a random horizontal force for a while.
