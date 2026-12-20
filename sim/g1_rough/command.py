@@ -48,7 +48,7 @@ class RoughCommandProducer(v1.VelocityCommandProducer):
     self.phase = torch.zeros(self._nworld, device=self._device)
     self.terrain_level = torch.zeros(self._nworld, device=self._device)  # set by RoughResetter, for logging
 
-  def _period(self) -> torch.Tensor:
+  def _speed_period(self) -> torch.Tensor:
     s = (self.command[:, :2].norm(dim=1) / self._fast_speed).clamp(0.0, 1.0)
     return self._p_slow + (self._p_fast - self._p_slow) * s
 
@@ -61,7 +61,7 @@ class RoughCommandProducer(v1.VelocityCommandProducer):
 
   def on_step(self, required_features: Mapping[str, torch.Tensor]) -> None:
     super().on_step(required_features)
-    advanced = torch.remainder(self.phase + self._dt / self._period(), 1.0)
+    advanced = torch.remainder(self.phase + self._dt / self._speed_period(), 1.0)
     self.phase[:] = torch.where(self.standing(), 0.0, advanced)
 
   def produced_features_spec(self) -> Mapping[str, specs.Array]:
