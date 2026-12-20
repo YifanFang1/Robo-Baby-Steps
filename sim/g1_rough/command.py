@@ -99,8 +99,10 @@ class RoughResetter(v1.VelocityCommandResetter):
                spawn_noise_m: float = 0.3, force_max_n: float = 40.0,
                force_duration_s: tuple[float, float] = (1.0, 3.0),
                force_interval_s: tuple[float, float] = (3.0, 8.0),
-               torso_body: str = "torso_link", seed: int = 0, **kwargs) -> None:
+               torso_body: str = "torso_link", seed: int = 0,
+               episode_length_s: float = 20.0, **kwargs) -> None:
     super().__init__(**kwargs)
+    self._episode_s = episode_length_s
     self._terrain = terrain
     self._curriculum = curriculum and fixed_level is None
     self._fixed_level = fixed_level
@@ -149,7 +151,9 @@ class RoughResetter(v1.VelocityCommandResetter):
     # Curriculum: judge last episode before the robot is moved.
     if self._curriculum:
       walked = (data.qpos[:, fq:fq + 2].float() - self.spawn_xy).norm(dim=1)
-      expected = self._producer().command[:, :2].norm(dim=1) * self.alive_time
+      # Judge against the full episode (legged_gym rule), not the time survived: a robot
+      # that falls early covers little ground and moves down, instead of being excused.
+      expected = self._producer().command[:, :2].norm(dim=1) * self._episode_s
       up = walked > self._tile / 2
       down = (walked < 0.5 * expected) & ~up
       judged = env_mask & self._started

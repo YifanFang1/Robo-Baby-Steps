@@ -205,6 +205,7 @@ def g1_rough_env(
           resample_interval_s=(1e9, 1e9) if play else (4.0, 8.0),
           control_timestep=v1.CONTROL_DT,
           spawn_noise_m=0.0 if play else 0.3,
+          episode_length_s=episode_length_secs,
       ),
   }
   if not play:
