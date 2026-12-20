@@ -1,0 +1,29 @@
+"""New reward terms for v1.5. Everything from v1 is reused from sim.g1_velocity.mdp."""
+
+from collections.abc import Mapping
+
+import torch
+
+F = Mapping[str, torch.Tensor]
+
+
+def head_stability(f: F) -> torch.Tensor:
+  """Torso (head) rotation: nodding/rocking, plus twisting beyond the commanded turn.
+
+  The G1 head and cameras are rigid on the torso, so this is camera shake.
+  """
+  w = f["loco/torso_ang_vel_w"]
+  return torch.sum(torch.square(w[:, :2]), dim=1) + torch.square(w[:, 2] - f["cmd/velocity"][:, 2])
+
+
+def stand_still(f: F, qvel_key: str = "robot/joint_vel") -> torch.Tensor:
+  """Joint motion while the command says stand still (0 when walking)."""
+  return f["loco/standing"] * torch.sum(torch.square(f[qvel_key]), dim=1)
+
+
+def metric_head_rp(f: F) -> torch.Tensor:
+  return f["loco/torso_ang_vel_w"][:, :2].norm(dim=1)
+
+
+def metric_terrain_level(f: F) -> torch.Tensor:
+  return f["loco/terrain_level"]

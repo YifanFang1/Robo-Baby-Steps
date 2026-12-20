@@ -21,6 +21,8 @@ import argparse
 import contextlib
 import csv
 import io
+import json
+import re
 import dataclasses
 import math
 import os
@@ -30,6 +32,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import torch  # noqa: E402
 import sim.g1_velocity as g1v  # noqa: E402
+import sim.g1_rough  # noqa: E402,F401  (registers G1VelocityRough)
 from mujoco_playground._src import xpu  # noqa: E402
 from mujoco_playground._src.rl import env_registry  # noqa: E402
 from mujoco_playground._src.rl.rsl_rl import checkpoint  # noqa: E402
@@ -54,7 +57,8 @@ COMMANDS = [  # vx, vy, yaw_rate
 def run_command(args, entry, cmd, device):
     nworld = 1 if args.impl == "cpp" else args.worlds
     env = entry.env_builder(nworld=nworld, device=device, impl=args.impl, play=True,
-                            fixed_command=list(cmd), episode_length_secs=args.seconds)
+                            fixed_command=list(cmd), episode_length_secs=args.seconds,
+                            **json.loads(args.env_kwargs))
     env = vecenv_wrapper.RslRlVecEnvWrapper(env, clip_actions=None, cfg=entry.runner_cfg.vecenv_wrapper_cfg)
     agent_cfg = dataclasses.replace(entry.runner_cfg) if dataclasses.is_dataclass(entry.runner_cfg) else entry.runner_cfg
     agent_cfg.nworld = nworld
@@ -136,6 +140,8 @@ def run_command(args, entry, cmd, device):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--checkpoint", required=True)
+    ap.add_argument("--env", default=g1v.ENV_ID, help="G1VelocityWalk (v1) or G1VelocityRough (v1.5)")
+    ap.add_argument("--env_kwargs", default="{}", help='extra env options as JSON, e.g. {"terrain_level": 5}')
     ap.add_argument("--impl", default="warp", choices=["warp", "cpp"])
     ap.add_argument("--device", default="cpu")
     ap.add_argument("--worlds", type=int, default=16)
@@ -146,10 +152,11 @@ def main():
     args = ap.parse_args()
 
     device = xpu.resolve_device(args.device)
-    entry = env_registry.get(g1v.ENV_ID)
+    entry = env_registry.get(args.env)
     rows = [run_command(args, entry, cmd, device) for cmd in COMMANDS]
 
-    print(f"\nimpl={args.impl} device={device} worlds={args.worlds} seconds={args.seconds} push={args.push}")
+    print(f"\nenv={args.env} {args.env_kwargs} impl={args.impl} device={device} worlds={args.worlds} "
+          f"seconds={args.seconds} push={args.push}")
     keys = ("success", "lin_err", "yaw_err", "head_rp", "head_yaw", "steps_per_s", "stride_m")
     print(f"{'vx':>6} {'vy':>6} {'yaw':>6} | " + " ".join(f"{k:>11}" for k in keys))
     for r in rows:
@@ -158,7 +165,9 @@ def main():
     mean = {k: sum(r[k] for r in rows) / len(rows) for k in keys}
     print(f"{'mean':>20} | " + " ".join(f"{mean[k]:>11.0%}" if k == "success" else f"{mean[k]:>11.3f}" for k in keys))
 
-    out = args.out or f"runs/eval/velocity_{args.impl}_push{args.push}.csv"
+    extra = re.sub(r"[^A-Za-z0-9]+", "-", args.env_kwargs).strip("-")
+    tag = "" if args.env == g1v.ENV_ID else f"{args.env}_{extra}_" if extra else f"{args.env}_"
+    out = args.out or f"runs/eval/velocity_{tag}{args.impl}_push{args.push}.csv"
     os.makedirs(os.path.dirname(out), exist_ok=True)
     with open(out, "w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=list(rows[0].keys()))
