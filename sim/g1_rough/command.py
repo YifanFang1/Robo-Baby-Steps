@@ -10,6 +10,9 @@ RoughCommandProducer extends v1's VelocityCommandProducer with:
     expected on the ground, so the robot learns to stand still instead of
     marching in place
   - torso (head) angular velocity, for the steady-head reward
+  - an optional ramp (0 -> 1 over the first ramp_steps control steps) that scales the
+    sustained forces and the steady-head penalty, so they start gentle; 0 = off (full
+    strength from the start, the original v1.5 behavior)
 
 RoughResetter extends v1's VelocityCommandResetter with:
   - a terrain curriculum: each robot has a difficulty level; it moves up a
@@ -40,8 +43,10 @@ class RoughCommandProducer(v1.VelocityCommandProducer):
 
   def __init__(self, *, terrain: terrain_lib.Terrain, gait_period_slow_s: float = 1.2,
                gait_period_fast_s: float = 0.9, fast_speed: float = 1.0,
-               stand_threshold: float = 0.1, **kwargs) -> None:
+               stand_threshold: float = 0.1, ramp_steps: int = 0, **kwargs) -> None:
     super().__init__(**kwargs)
+    self._ramp_steps = ramp_steps
+    self._steps = 0  # control steps taken (same for every world)
     self._ground = terrain_lib.TerrainLookup(terrain, self._device)
     self._p_slow, self._p_fast, self._fast_speed = gait_period_slow_s, gait_period_fast_s, fast_speed
     self._stand_thr = stand_threshold
@@ -52,6 +57,10 @@ class RoughCommandProducer(v1.VelocityCommandProducer):
     s = (self.command[:, :2].norm(dim=1) / self._fast_speed).clamp(0.0, 1.0)
     return self._p_slow + (self._p_fast - self._p_slow) * s
 
+  def ramp(self) -> float:
+    """0 -> 1 over the first ramp_steps control steps (always 1 when the ramp is off)."""
+    return 1.0 if self._ramp_steps <= 0 else min(1.0, self._steps / self._ramp_steps)
+
   def standing(self) -> torch.Tensor:
     return _standing(self.command, self._stand_thr)
 
@@ -61,6 +70,7 @@ class RoughCommandProducer(v1.VelocityCommandProducer):
 
   def on_step(self, required_features: Mapping[str, torch.Tensor]) -> None:
     super().on_step(required_features)
+    self._steps += 1
     advanced = torch.remainder(self.phase + self._dt / self._speed_period(), 1.0)
     self.phase[:] = torch.where(self.standing(), 0.0, advanced)
 
@@ -69,6 +79,7 @@ class RoughCommandProducer(v1.VelocityCommandProducer):
     out["loco/torso_ang_vel_w"] = specs.Array(shape=(3,), dtype=np.float32)
     out["loco/standing"] = specs.Array(shape=(), dtype=np.float32)
     out["loco/terrain_level"] = specs.Array(shape=(), dtype=np.float32)
+    out["loco/ramp"] = specs.Array(shape=(), dtype=np.float32)
     return out
 
   def produce_features(self, required_features: Mapping[str, torch.Tensor]) -> Mapping[str, torch.Tensor]:
@@ -89,6 +100,7 @@ class RoughCommandProducer(v1.VelocityCommandProducer):
     out["loco/torso_ang_vel_w"] = ang[:, TORSO]
     out["loco/standing"] = standing.float()
     out["loco/terrain_level"] = self.terrain_level.clone()
+    out["loco/ramp"] = torch.full((self._nworld,), self.ramp(), device=self._device)
     return out
 
 
@@ -201,7 +213,7 @@ class RoughResetter(v1.VelocityCommandResetter):
     start = self._force_wait <= 0
     if start.any():
       angle = torch.rand(n, device=d) * 2 * torch.pi
-      mag = torch.rand(n, device=d) * self._force_max
+      mag = torch.rand(n, device=d) * self._force_max * self._producer().ramp()
       new_force = torch.stack([torch.cos(angle) * mag, torch.sin(angle) * mag, torch.zeros(n, device=d)], 1)
       self._force = torch.where(start.unsqueeze(1), new_force, self._force)
       self._force_on = torch.where(start, self._uniform(n, self._force_dur, d), self._force_on)

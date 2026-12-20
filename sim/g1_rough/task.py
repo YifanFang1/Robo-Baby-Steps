@@ -56,6 +56,7 @@ def g1_rough_env(
     forces: bool = True,
     head_stability_weight: float = HEAD_STABILITY_WEIGHT,
     stand_still_weight: float = STAND_STILL_WEIGHT,
+    ramp_steps: int = 0,
     xml_uri: str | None = None,
 ) -> config.Environment:
   """Environment config.
@@ -71,6 +72,11 @@ def g1_rough_env(
     forces: Sustained torso forces on/off (training; always off in play).
     head_stability_weight, stand_still_weight: weights of the two new rewards
       (set 0 to switch one off for an ablation).
+    ramp_steps: Ramp the sustained forces and the steady-head penalty from 0 to full
+      strength over this many control steps (24 per training iteration, so 24000 =
+      1000 iterations). 0 = full strength from the start. Use with a warm start from v1:
+      from scratch, full-strength forces and head penalty taught the robot to stand
+      still instead of walking (first v1.5 run, 2026-12-20).
     xml_uri: Optional G1 MJCF override.
   """
   nj = g1_device.NUM_JOINTS
@@ -108,6 +114,7 @@ def g1_rough_env(
       gait_period_slow_s=GAIT_PERIOD_SLOW_S,
       gait_period_fast_s=GAIT_PERIOD_FAST_S,
       step_dt=v1.CONTROL_DT,
+      ramp_steps=0 if play else ramp_steps,
   )
   action_history_comp = config.Component(
       action_history.ActionHistory, key="action", history_length=1, feature_shape=(nj,))
@@ -153,6 +160,7 @@ def g1_rough_env(
       "loco/ang_vel_error": config.Metric(v1_mdp.metric_ang_vel_error, reduce="last"),
       "loco/head_rp": config.Metric(mdp.metric_head_rp, reduce="last"),
       "loco/terrain_level": config.Metric(mdp.metric_terrain_level, reduce="last"),
+      "loco/ramp": config.Metric(mdp.metric_ramp, reduce="last"),
   }
 
   def proprio(with_noise: bool) -> dict:

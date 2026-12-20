@@ -35,3 +35,6 @@ cmake-build-*/
 
 # Downloaded/converted motion data (regenerate with cloud/prepare_motion.py)
 motions/
+
+# Released policies (small, needed to warm-start cloud runs)
+!policies/*.pt

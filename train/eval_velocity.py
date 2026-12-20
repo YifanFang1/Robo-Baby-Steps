@@ -125,15 +125,24 @@ def run_command(args, entry, cmd, device):
       alive_all.append(alive.clone())
     env.close()
     c = counted.clamp(min=1)
+    # "tracked": stayed up AND moved as commanded (mean error within 30% of the command,
+    # at least 0.1). "success" alone only means "didn't fall": a robot that ignores the
+    # command and stands still scores 100% there (first v1.5 run, 2026-12-20).
+    ok = ((lin_err_sum / c) <= max(0.1, 0.3 * math.hypot(cmd[0], cmd[1]))) & \
+         ((yaw_err_sum / c) <= max(0.1, 0.3 * abs(cmd[2])))
+    steps = touchdowns / (c * DT)
     return {
         "vx": cmd[0], "vy": cmd[1], "yaw": cmd[2],
         "success": torch.cat(alive_all).float().mean().item(),
+        "tracked": torch.cat([a & ok for a in alive_all]).float().mean().item(),
         "lin_err": (lin_err_sum / c).mean().item(),
         "yaw_err": (yaw_err_sum / c).mean().item(),
         "head_rp": (head_rp_sum / c).mean().item(),
         "head_yaw": (head_yaw_sum / c).mean().item(),
-        "steps_per_s": (touchdowns / (c * DT)).mean().item(),
-        "stride_m": ((speed_sum / c) / (touchdowns / (c * DT)).clamp(min=1e-6)).mean().item(),
+        "steps_per_s": steps.mean().item(),
+        # stride = speed / step rate; undefined (nan) when the robot takes no steps
+        "stride_m": torch.where(steps > 0.1, (speed_sum / c) / steps.clamp(min=1e-6),
+                                torch.full_like(steps, float("nan"))).nanmean().item(),
     }
 
 
@@ -157,13 +166,13 @@ def main():
 
     print(f"\nenv={args.env} {args.env_kwargs} impl={args.impl} device={device} worlds={args.worlds} "
           f"seconds={args.seconds} push={args.push}")
-    keys = ("success", "lin_err", "yaw_err", "head_rp", "head_yaw", "steps_per_s", "stride_m")
+    keys = ("success", "tracked", "lin_err", "yaw_err", "head_rp", "head_yaw", "steps_per_s", "stride_m")
     print(f"{'vx':>6} {'vy':>6} {'yaw':>6} | " + " ".join(f"{k:>11}" for k in keys))
     for r in rows:
-        vals = [f"{r[k]:>11.0%}" if k == "success" else f"{r[k]:>11.3f}" for k in keys]
+        vals = [f"{r[k]:>11.0%}" if k in ("success", "tracked") else f"{r[k]:>11.3f}" for k in keys]
         print(f"{r['vx']:>6.2f} {r['vy']:>6.2f} {r['yaw']:>6.2f} | " + " ".join(vals))
     mean = {k: sum(r[k] for r in rows) / len(rows) for k in keys}
-    print(f"{'mean':>20} | " + " ".join(f"{mean[k]:>11.0%}" if k == "success" else f"{mean[k]:>11.3f}" for k in keys))
+    print(f"{'mean':>20} | " + " ".join(f"{mean[k]:>11.0%}" if k in ("success", "tracked") else f"{mean[k]:>11.3f}" for k in keys))
 
     extra = re.sub(r"[^A-Za-z0-9]+", "-", args.env_kwargs).strip("-")
     tag = "" if args.env == g1v.ENV_ID else f"{args.env}_{extra}_" if extra else f"{args.env}_"
