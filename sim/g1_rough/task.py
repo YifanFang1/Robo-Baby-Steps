@@ -56,6 +56,10 @@ def g1_rough_env(
     forces: bool = True,
     head_stability_weight: float = HEAD_STABILITY_WEIGHT,
     stand_still_weight: float = STAND_STILL_WEIGHT,
+    stand_pose_weight: float = 0.0,
+    standing_prob: float = 0.1,
+    yaw_track_weight: float = 0.5,
+    force_max_n: float = FORCE_MAX_N,
     ramp_steps: int = 0,
     xml_uri: str | None = None,
 ) -> config.Environment:
@@ -72,6 +76,16 @@ def g1_rough_env(
     forces: Sustained torso forces on/off (training; always off in play).
     head_stability_weight, stand_still_weight: weights of the two new rewards
       (set 0 to switch one off for an ablation).
+    stand_pose_weight: Penalty on joint distance from the default (knees-bent) pose while
+      the command is "stand still" (0 = off). The stand_still term only penalizes joint
+      speed, which says nothing about which pose to hold.
+    standing_prob: Share of sampled commands that are "stand still" (training only).
+    yaw_track_weight: Weight of the yaw-rate tracking reward (v1 and the first v1.5 runs: 0.5).
+    force_max_n: Largest sustained torso force in N.
+    Defaults of these four reproduce the original v1.5 config. Run 3 (2026-12-21, continued
+    from the warm-start model_2998) uses stand_pose_weight=-0.2, standing_prob=0.25,
+    yaw_track_weight=1.0, force_max_n=25: that policy tipped over within 0.5 s when told to
+    stand, drifted ~0.15 rad/s in heading, and recovered worse from shoves than v1.
     ramp_steps: Ramp the sustained forces and the steady-head penalty from 0 to full
       strength over this many control steps (24 per training iteration, so 24000 =
       1000 iterations). 0 = full strength from the start. Use with a warm start from v1:
@@ -108,7 +122,7 @@ def g1_rough_env(
       command.RoughCommandProducer,
       terrain=terrain,
       ranges=v1.COMMAND_RANGES,
-      standing_prob=0.0 if play else 0.1,
+      standing_prob=0.0 if play else standing_prob,
       fixed_command=tuple(fixed_command) if fixed_command is not None else None,
       gait_period_s=GAIT_PERIOD_FAST_S,  # unused by v1.5's clock; kept for the parent class
       gait_period_slow_s=GAIT_PERIOD_SLOW_S,
@@ -125,7 +139,7 @@ def g1_rough_env(
   R = config.Reward
   rewards = {
       "track_lin_vel_xy": R(v1_mdp.track_lin_vel_xy, std=0.5, weight=1.0),
-      "track_ang_vel_z": R(v1_mdp.track_ang_vel_z, std=0.5, weight=0.5),
+      "track_ang_vel_z": R(v1_mdp.track_ang_vel_z, std=0.5, weight=yaw_track_weight),
       "alive": R(v1_mdp.alive, weight=0.15),
       "gait_contact": R(v1_mdp.gait_contact, stance_ratio=v1.STANCE_RATIO, weight=0.18),
       "feet_swing_height": R(v1_mdp.feet_swing_height, target=0.08, rest_height=v1.FOOT_REST_HEIGHT, weight=-20.0),
@@ -149,6 +163,8 @@ def g1_rough_env(
     rewards["head_stability"] = R(mdp.head_stability, weight=head_stability_weight)
   if stand_still_weight:
     rewards["stand_still"] = R(mdp.stand_still, weight=stand_still_weight)
+  if stand_pose_weight:
+    rewards["stand_pose"] = R(mdp.stand_pose, default_joint_pos=default_q, weight=stand_pose_weight)
 
   terminations = {
       "base_too_low": config.Term(v1_mdp.term_base_too_low, min_height=0.35),
@@ -203,7 +219,7 @@ def g1_rough_env(
           terrain=terrain,
           curriculum=curriculum and not play,
           fixed_level=terrain_level,
-          force_max_n=0.0 if (play or not forces) else FORCE_MAX_N,
+          force_max_n=0.0 if (play or not forces) else force_max_n,
           joint_names=g1_device.JOINT_NAMES,
           default_joint_pos=g1_device.KNEES_BENT_JOINT_POS,
           root_pos=g1_device.KNEES_BENT_ROOT_POS,

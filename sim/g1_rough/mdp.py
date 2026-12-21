@@ -22,6 +22,13 @@ def stand_still(f: F, qvel_key: str = "robot/joint_vel") -> torch.Tensor:
   return f["loco/standing"] * torch.sum(torch.square(f[qvel_key]), dim=1)
 
 
+def stand_pose(f: F, default_joint_pos: torch.Tensor, qpos_key: str = "robot/joint_pos") -> torch.Tensor:
+  """Squared joint distance from the default (knees-bent, balanced) pose, only while the
+  command says stand still (0 when walking)."""
+  dq = f[qpos_key] - default_joint_pos.to(f[qpos_key].device)
+  return f["loco/standing"] * torch.sum(torch.square(dq), dim=1)
+
+
 def metric_head_rp(f: F) -> torch.Tensor:
   return f["loco/torso_ang_vel_w"][:, :2].norm(dim=1)
 
