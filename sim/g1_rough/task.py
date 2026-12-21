@@ -60,6 +60,10 @@ def g1_rough_env(
     standing_prob: float = 0.1,
     yaw_track_weight: float = 0.5,
     force_max_n: float = FORCE_MAX_N,
+    fall_penalty: float = 0.0,
+    shove_max: float = 0.5,
+    shove_ease_s: float = 0.0,
+    stand_reward_weight: float = 0.0,
     ramp_steps: int = 0,
     xml_uri: str | None = None,
 ) -> config.Environment:
@@ -86,6 +90,17 @@ def g1_rough_env(
     from the warm-start model_2998) uses stand_pose_weight=-0.2, standing_prob=0.25,
     yaw_track_weight=1.0, force_max_n=25: that policy tipped over within 0.5 s when told to
     stand, drifted ~0.15 rad/s in heading, and recovered worse from shoves than v1.
+    fall_penalty: Weight of a one-time penalty on the step a fall ends the episode
+      (negative, e.g. -200; 0 = off). Without it falling only stops the rewards.
+    shove_max: Largest quick shove in m/s per axis (v1 and earlier v1.5 runs: 0.5).
+    shove_ease_s: Seconds after each shove during which the steady-head penalty is off, so
+      it doesn't fight the torso motion needed to recover (0 = off).
+    stand_reward_weight: Weight of two positive standing rewards (joints still, default pose
+      held) while the command is "stand still" (0 = off). Replaces the penalties
+      stand_still_weight / stand_pose_weight, which should then be 0.
+    Run 4 (2026-12-21, from model_3997): fall_penalty=-200, shove_max=1.0, shove_ease_s=1.0,
+    stand_reward_weight=0.5, stand_still_weight=0, stand_pose_weight=0, standing_prob=0.25,
+    yaw_track_weight=1.0, force_max_n=25.
     ramp_steps: Ramp the sustained forces and the steady-head penalty from 0 to full
       strength over this many control steps (24 per training iteration, so 24000 =
       1000 iterations). 0 = full strength from the start. Use with a warm start from v1:
@@ -163,6 +178,12 @@ def g1_rough_env(
     rewards["head_stability"] = R(mdp.head_stability, weight=head_stability_weight)
   if stand_still_weight:
     rewards["stand_still"] = R(mdp.stand_still, weight=stand_still_weight)
+  if fall_penalty:
+    rewards["fell"] = R(mdp.fell, weight=fall_penalty)
+  if stand_reward_weight:
+    rewards["stand_calm"] = R(mdp.stand_calm, weight=stand_reward_weight)
+    rewards["stand_pose_reward"] = R(mdp.stand_pose_reward, default_joint_pos=default_q,
+                                     weight=stand_reward_weight)
   if stand_pose_weight:
     rewards["stand_pose"] = R(mdp.stand_pose, default_joint_pos=default_q, weight=stand_pose_weight)
 
@@ -233,8 +254,9 @@ def g1_rough_env(
       ),
   }
   if not play:
+    shove_range = {"x": (-shove_max, shove_max), "y": (-shove_max, shove_max)}
     resetters["push_robot"] = config.Component(
-        tracking_reset.PushRobotResetter, velocity_range=v1.PUSH_RANGE,
+        command.ShoveResetter, velocity_range=shove_range, ease_s=shove_ease_s,
         interval_range_s=(5.0, 10.0), control_timestep=v1.CONTROL_DT)
 
   return config.Environment(

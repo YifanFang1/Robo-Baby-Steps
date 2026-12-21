@@ -28,6 +28,7 @@ from dm_env import specs
 import numpy as np
 import torch
 
+from mujoco_playground.tasks.whole_body.tracking import reset as tracking_reset
 from sim.g1_velocity import command as v1
 from . import terrain as terrain_lib
 
@@ -47,6 +48,8 @@ class RoughCommandProducer(v1.VelocityCommandProducer):
     super().__init__(**kwargs)
     self._ramp_steps = ramp_steps
     self._steps = 0  # control steps taken (same for every world)
+    # seconds left in the "just shoved" window (set by ShoveResetter; stays 0 otherwise)
+    self.shove_timer = torch.zeros(self._nworld, device=self._device)
     self._ground = terrain_lib.TerrainLookup(terrain, self._device)
     self._p_slow, self._p_fast, self._fast_speed = gait_period_slow_s, gait_period_fast_s, fast_speed
     self._stand_thr = stand_threshold
@@ -67,10 +70,12 @@ class RoughCommandProducer(v1.VelocityCommandProducer):
   def reset_worlds(self, env_mask: torch.Tensor) -> None:
     super().reset_worlds(env_mask)
     self.phase[:] = torch.where(env_mask, 0.0, self.phase)
+    self.shove_timer[:] = torch.where(env_mask, 0.0, self.shove_timer)
 
   def on_step(self, required_features: Mapping[str, torch.Tensor]) -> None:
     super().on_step(required_features)
     self._steps += 1
+    self.shove_timer[:] = (self.shove_timer - self._dt).clamp(min=0.0)
     advanced = torch.remainder(self.phase + self._dt / self._speed_period(), 1.0)
     self.phase[:] = torch.where(self.standing(), 0.0, advanced)
 
@@ -80,6 +85,7 @@ class RoughCommandProducer(v1.VelocityCommandProducer):
     out["loco/standing"] = specs.Array(shape=(), dtype=np.float32)
     out["loco/terrain_level"] = specs.Array(shape=(), dtype=np.float32)
     out["loco/ramp"] = specs.Array(shape=(), dtype=np.float32)
+    out["loco/recent_shove"] = specs.Array(shape=(), dtype=np.float32)
     return out
 
   def produce_features(self, required_features: Mapping[str, torch.Tensor]) -> Mapping[str, torch.Tensor]:
@@ -101,6 +107,7 @@ class RoughCommandProducer(v1.VelocityCommandProducer):
     out["loco/standing"] = standing.float()
     out["loco/terrain_level"] = self.terrain_level.clone()
     out["loco/ramp"] = torch.full((self._nworld,), self.ramp(), device=self._device)
+    out["loco/recent_shove"] = (self.shove_timer > 0).float()
     return out
 
 
@@ -222,3 +229,26 @@ class RoughResetter(v1.VelocityCommandResetter):
     data = self._env.device_layer.sim.data
     applied = torch.where(active, self._force, torch.zeros_like(self._force))
     data.xfrc_applied[:, self._torso_id, :3] = applied.to(data.xfrc_applied.dtype)
+
+
+class ShoveResetter(tracking_reset.PushRobotResetter):
+  """Playground's random velocity shoves, plus a note to the command producer of which
+  robots were just shoved, so rewards can ease off while they recover (see
+  mdp.head_stability). Same shoves as PushRobotResetter otherwise."""
+
+  def __init__(self, *, ease_s: float = 1.0, command_name: str = "velocity_command", **kwargs) -> None:
+    super().__init__(**kwargs)
+    self._ease_s = ease_s
+    self._command_name = command_name
+    self._cmd = None
+
+  def on_step(self) -> None:
+    if self._env is None or self._timers is None:
+      return super().on_step()
+    shoved = (self._timers - self._control_timestep) < 1e-6  # same test the parent uses
+    super().on_step()
+    if self._ease_s > 0 and shoved.any():
+      if self._cmd is None:
+        self._cmd = self._env.task_layer.get_component_by_name(self._command_name)
+      t = self._cmd.shove_timer
+      t[:] = torch.where(shoved, torch.full_like(t, self._ease_s), t)

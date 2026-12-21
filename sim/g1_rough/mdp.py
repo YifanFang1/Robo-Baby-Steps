@@ -14,7 +14,9 @@ def head_stability(f: F) -> torch.Tensor:
   """
   w = f["loco/torso_ang_vel_w"]
   shake = torch.sum(torch.square(w[:, :2]), dim=1) + torch.square(w[:, 2] - f["cmd/velocity"][:, 2])
-  return f["loco/ramp"] * shake  # ramp is 1 unless the env was built with ramp_steps > 0
+  # ramp is 1 unless the env was built with ramp_steps > 0; recent_shove is 1 for ~1 s
+  # after a shove only when shove easing is on (otherwise always 0)
+  return f["loco/ramp"] * (1.0 - f["loco/recent_shove"]) * shake
 
 
 def stand_still(f: F, qvel_key: str = "robot/joint_vel") -> torch.Tensor:
@@ -27,6 +29,31 @@ def stand_pose(f: F, default_joint_pos: torch.Tensor, qpos_key: str = "robot/joi
   command says stand still (0 when walking)."""
   dq = f[qpos_key] - default_joint_pos.to(f[qpos_key].device)
   return f["loco/standing"] * torch.sum(torch.square(dq), dim=1)
+
+
+def fell(f: F, min_height: float = 0.35, max_tilt_cos: float = 0.5) -> torch.Tensor:
+  """1 on the step a fall termination fires (same tests as the terminations), else 0.
+  With a negative weight this makes falling cost something, instead of just ending the
+  rewards, so a robot never gains by giving up."""
+  low = f["loco/base_height"] < min_height
+  tipped = f["loco/projected_gravity"][:, 2] > -max_tilt_cos
+  return (low | tipped).float()
+
+
+def stand_calm(f: F, sigma: float = 100.0, qvel_key: str = "robot/joint_vel") -> torch.Tensor:
+  """Positive reward for keeping the joints still while told to stand (1 = perfectly still).
+
+  sigma sets how fast the reward fades: a wobbling standing robot has a summed squared
+  joint speed of ~50-250, so sigma=100 still gives a usable signal from there (0.1-0.6)
+  instead of ~0 (sigma=4 gave exactly 0 in the first check, 2026-12-21)."""
+  return f["loco/standing"] * torch.exp(-torch.sum(torch.square(f[qvel_key]), dim=1) / sigma)
+
+
+def stand_pose_reward(f: F, default_joint_pos: torch.Tensor, sigma: float = 1.0,
+                      qpos_key: str = "robot/joint_pos") -> torch.Tensor:
+  """Positive reward for holding the default knees-bent pose while told to stand."""
+  dq = f[qpos_key] - default_joint_pos.to(f[qpos_key].device)
+  return f["loco/standing"] * torch.exp(-torch.sum(torch.square(dq), dim=1) / sigma)
 
 
 def metric_head_rp(f: F) -> torch.Tensor:
