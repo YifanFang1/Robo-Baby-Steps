@@ -59,6 +59,8 @@ def g1_rough_env(
     stand_pose_weight: float = 0.0,
     standing_prob: float = 0.1,
     yaw_track_weight: float = 0.5,
+    track_lin_weight: float = 1.0,
+    track_std: float = 0.5,
     force_max_n: float = FORCE_MAX_N,
     fall_penalty: float = 0.0,
     shove_max: float = 0.5,
@@ -85,6 +87,11 @@ def g1_rough_env(
       speed, which says nothing about which pose to hold.
     standing_prob: Share of sampled commands that are "stand still" (training only).
     yaw_track_weight: Weight of the yaw-rate tracking reward (v1 and the first v1.5 runs: 0.5).
+    track_lin_weight: Weight of the xy-velocity tracking reward (v1: 1.0).
+    track_std: Width of both tracking rewards, exp(-error^2 / std^2). Smaller = stricter:
+      with 0.5 a 0.1 m/s miss still earns 96%; with 0.25 it earns 85%. Run 5 (2026-12-21,
+      from model_4996) uses 0.25 with track_lin_weight 2.0, because run 4 traded precision
+      for safety (lin_err 0.124 vs v1 0.04).
     force_max_n: Largest sustained torso force in N.
     Defaults of these four reproduce the original v1.5 config. Run 3 (2026-12-21, continued
     from the warm-start model_2998) uses stand_pose_weight=-0.2, standing_prob=0.25,
@@ -153,8 +160,8 @@ def g1_rough_env(
 
   R = config.Reward
   rewards = {
-      "track_lin_vel_xy": R(v1_mdp.track_lin_vel_xy, std=0.5, weight=1.0),
-      "track_ang_vel_z": R(v1_mdp.track_ang_vel_z, std=0.5, weight=yaw_track_weight),
+      "track_lin_vel_xy": R(v1_mdp.track_lin_vel_xy, std=track_std, weight=track_lin_weight),
+      "track_ang_vel_z": R(v1_mdp.track_ang_vel_z, std=track_std, weight=yaw_track_weight),
       "alive": R(v1_mdp.alive, weight=0.15),
       "gait_contact": R(v1_mdp.gait_contact, stance_ratio=v1.STANCE_RATIO, weight=0.18),
       "feet_swing_height": R(v1_mdp.feet_swing_height, target=0.08, rest_height=v1.FOOT_REST_HEIGHT, weight=-20.0),
