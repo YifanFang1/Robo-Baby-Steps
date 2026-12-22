@@ -44,8 +44,17 @@ class RoughCommandProducer(v1.VelocityCommandProducer):
 
   def __init__(self, *, terrain: terrain_lib.Terrain, gait_period_slow_s: float = 1.2,
                gait_period_fast_s: float = 0.9, fast_speed: float = 1.0,
-               stand_threshold: float = 0.1, ramp_steps: int = 0, **kwargs) -> None:
+               stand_threshold: float = 0.1, ramp_steps: int = 0,
+               heading_prob: float = 0.0, heading_gain: float = 0.5, **kwargs) -> None:
     super().__init__(**kwargs)
+    # Heading commands (legged_gym "heading_command" mode): a share of non-standing commands
+    # carry a target direction instead of a fixed turn rate; every step the turn rate is
+    # set to heading_gain * (target - current heading), clipped to the turn range. The
+    # policy still only sees a turn rate. 0 = off (fixed turn rates only, the old behavior).
+    self._heading_prob = heading_prob if self._fixed is None else 0.0
+    self._heading_gain = heading_gain
+    self.heading_mode = torch.zeros(self._nworld, dtype=torch.bool, device=self._device)
+    self.target_heading = torch.zeros(self._nworld, device=self._device)
     self._ramp_steps = ramp_steps
     self._steps = 0  # control steps taken (same for every world)
     # seconds left in the "just shoved" window (set by ShoveResetter; stays 0 otherwise)
@@ -67,6 +76,17 @@ class RoughCommandProducer(v1.VelocityCommandProducer):
   def standing(self) -> torch.Tensor:
     return _standing(self.command, self._stand_thr)
 
+  def resample(self, env_mask: torch.Tensor) -> None:
+    super().resample(env_mask)
+    if self._heading_prob <= 0:
+      return
+    n, d = self._nworld, self._device
+    still = self.command.abs().sum(dim=1) == 0  # stand-still commands stay stand-still
+    use = (torch.rand(n, device=d) < self._heading_prob) & ~still
+    self.heading_mode[:] = torch.where(env_mask, use, self.heading_mode)
+    target = (torch.rand(n, device=d) * 2 - 1) * torch.pi
+    self.target_heading[:] = torch.where(env_mask, target, self.target_heading)
+
   def reset_worlds(self, env_mask: torch.Tensor) -> None:
     super().reset_worlds(env_mask)
     self.phase[:] = torch.where(env_mask, 0.0, self.phase)
@@ -74,6 +94,12 @@ class RoughCommandProducer(v1.VelocityCommandProducer):
 
   def on_step(self, required_features: Mapping[str, torch.Tensor]) -> None:
     super().on_step(required_features)
+    if self._heading_prob > 0 and bool(self.heading_mode.any()):
+      q = required_features[f"{self._bt}/body_quat_w"][:, v1.PELVIS].float()  # w, x, y, z
+      yaw = torch.atan2(2 * (q[:, 0] * q[:, 3] + q[:, 1] * q[:, 2]), 1 - 2 * (q[:, 2] ** 2 + q[:, 3] ** 2))
+      err = torch.remainder(self.target_heading - yaw + torch.pi, 2 * torch.pi) - torch.pi
+      wz = (self._heading_gain * err).clamp(float(self._lo[2]), float(self._hi[2]))
+      self.command[:, 2] = torch.where(self.heading_mode, wz, self.command[:, 2])
     self._steps += 1
     self.shove_timer[:] = (self.shove_timer - self._dt).clamp(min=0.0)
     advanced = torch.remainder(self.phase + self._dt / self._speed_period(), 1.0)

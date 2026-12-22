@@ -61,6 +61,9 @@ def g1_rough_env(
     yaw_track_weight: float = 0.5,
     track_lin_weight: float = 1.0,
     track_std: float = 0.5,
+    air_time_weight: float = 0.0,
+    air_time_target: float = 0.4,
+    heading_prob: float = 0.0,
     force_max_n: float = FORCE_MAX_N,
     fall_penalty: float = 0.0,
     shove_max: float = 0.5,
@@ -108,6 +111,14 @@ def g1_rough_env(
     Run 4 (2026-12-21, from model_3997): fall_penalty=-200, shove_max=1.0, shove_ease_s=1.0,
     stand_reward_weight=0.5, stand_still_weight=0, stand_pose_weight=0, standing_prob=0.25,
     yaw_track_weight=1.0, force_max_n=25.
+    air_time_weight, air_time_target: Step-length reward (mdp.feet_air_time): on each
+      touchdown, (seconds in the air - target); penalizes shuffling, rewards real steps.
+      0 = off. Run 6 (2026-12-22, from run 4's model_4996): track_std 0.34 with both
+      tracking weights 1.0, plus this term, because run 5 (track_std 0.25, speed weight
+      2.0) shuffled at 4-6 steps/s and stopped turning in place.
+    heading_prob: Share of moving commands given as a target heading (turn rate computed
+      each step from the heading error, legged_gym's heading mode) instead of a fixed turn
+      rate; trains heading holding and turning to a direction. 0 = off. Run 6 uses 0.5.
     ramp_steps: Ramp the sustained forces and the steady-head penalty from 0 to full
       strength over this many control steps (24 per training iteration, so 24000 =
       1000 iterations). 0 = full strength from the start. Use with a warm start from v1:
@@ -151,6 +162,7 @@ def g1_rough_env(
       gait_period_fast_s=GAIT_PERIOD_FAST_S,
       step_dt=v1.CONTROL_DT,
       ramp_steps=0 if play else ramp_steps,
+      heading_prob=0.0 if play else heading_prob,
   )
   action_history_comp = config.Component(
       action_history.ActionHistory, key="action", history_length=1, feature_shape=(nj,))
@@ -185,6 +197,8 @@ def g1_rough_env(
     rewards["head_stability"] = R(mdp.head_stability, weight=head_stability_weight)
   if stand_still_weight:
     rewards["stand_still"] = R(mdp.stand_still, weight=stand_still_weight)
+  if air_time_weight:
+    rewards["feet_air_time"] = R(mdp.feet_air_time, target=air_time_target, weight=air_time_weight)
   if fall_penalty:
     rewards["fell"] = R(mdp.fell, weight=fall_penalty)
   if stand_reward_weight:

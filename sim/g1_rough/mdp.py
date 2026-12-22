@@ -56,6 +56,19 @@ def stand_pose_reward(f: F, default_joint_pos: torch.Tensor, sigma: float = 1.0,
   return f["loco/standing"] * torch.exp(-torch.sum(torch.square(dq), dim=1) / sigma)
 
 
+def feet_air_time(f: F, target: float = 0.4, max_air: float = 0.8) -> torch.Tensor:
+  """Step-length reward (the legged_gym "feet_air_time" term, adapted).
+
+  On the step a foot touches down, adds (time it was in the air - target): a 0.1 s shuffle
+  scores -0.3, a proper 0.45 s swing +0.05. Air time is capped at max_air so long hops
+  aren't rewarded. Only while the command asks to move (0 when told to stand still).
+  target 0.4 s matches the step clock's swing phase (45% of a 0.9-1.2 s cycle).
+  """
+  air = torch.clamp(f["loco/feet_last_air_time"], max=max_air)
+  per_foot = (air - target) * f["loco/feet_first_contact"]
+  return (1.0 - f["loco/standing"]) * per_foot.sum(dim=1)
+
+
 def metric_head_rp(f: F) -> torch.Tensor:
   return f["loco/torso_ang_vel_w"][:, :2].norm(dim=1)
 
