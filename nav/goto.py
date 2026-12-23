@@ -116,7 +116,8 @@ def main():
         fell = True
         break
       x, y, _ = pose()
-      path += math.hypot(x - px, y - py)
+      if reached_t is None:  # path efficiency counts the trip to the goal, not the settle period
+        path += math.hypot(x - px, y - py)
       px, py = x, y
       trail.append((x - x0, y - y0))
       if reached_t is None and math.hypot(gx - x, gy - y) < args.tolerance:
