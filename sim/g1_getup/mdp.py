@@ -1,5 +1,5 @@
 """Reward terms for G1GetUp (v1.75). Regularizers and penalties are reused from v1 /
-Playground (see task.py); the three task rewards below are yours to write.
+Playground (see task.py); the three task rewards are below.
 
 Features you can read from `f` (one value per world unless noted):
   f["getup/head_height"]       head height above the floor, m (1.23 standing, ~0.1-0.3 lying)
@@ -32,7 +32,7 @@ def is_standing(f: F) -> torch.Tensor:
   return (high & upright).float()
 
 
-# ---- task rewards: TODO(Yifan) ----
+# ---- task rewards ----
 
 def head_height(f: F) -> torch.Tensor:
   """Reward for getting the head up: 0 lying down, 1 at full standing height.
@@ -42,7 +42,8 @@ def head_height(f: F) -> torch.Tensor:
       the top (pushes the last part of standing up, which is the hardest)
     - clamp it so going higher than standing (jumping) earns nothing extra
   """
-  raise NotImplementedError("write head_height in sim/g1_getup/mdp.py")
+  # Linear, so the first push off the floor pays as much per cm as the last.
+  return torch.clamp(f["getup/head_height"] / STAND_HEAD_HEIGHT, 0.0, 1.0)
 
 
 def upright(f: F) -> torch.Tensor:
@@ -51,10 +52,11 @@ def upright(f: F) -> torch.Tensor:
   Hint: projected_gravity[:, 2] goes -1 (upright) .. +1 (upside down). Turn that into
   0..1. Decide whether lying flat (0) should earn anything at all.
   """
-  raise NotImplementedError("write upright in sim/g1_getup/mdp.py")
+  # Lying flat earns nothing, so lying there is never worth it.
+  return torch.clamp(-f["loco/projected_gravity"][:, 2], min=0.0)
 
 
-def stand_pose(f: F, default_joint_pos: torch.Tensor) -> torch.Tensor:
+def stand_pose(f: F, default_joint_pos: torch.Tensor, sigma: float = 1.0) -> torch.Tensor:
   """Bonus for settling into the default knees-bent pose, only once standing.
 
   Without it the policy may stand up in a strange crouch or with arms out, which makes
@@ -62,7 +64,9 @@ def stand_pose(f: F, default_joint_pos: torch.Tensor) -> torch.Tensor:
   Hint: is_standing(f) * a 0..1 closeness score of joint_pos to default_joint_pos; see
   stand_pose_reward in sim/g1_rough/mdp.py for an exp(-squared distance / sigma) example.
   """
-  raise NotImplementedError("write stand_pose in sim/g1_getup/mdp.py")
+  q = f["robot/joint_pos"]
+  dq = q - default_joint_pos.to(q.device)
+  return is_standing(f) * torch.exp(-torch.sum(torch.square(dq), dim=1) / sigma)
 
 
 # ---- regularizers (written; weights in task.py) ----

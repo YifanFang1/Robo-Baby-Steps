@@ -8,7 +8,7 @@ up. Trained from scratch; the walking policies (v1, v1.5) are untouched. A simpl
 What differs from the walking tasks:
   - no fall terminations (the robot starts fallen)
   - no upper-body / hip "stay near the default pose" penalties: the arms must push off
-  - smoothness penalties are heavier, so it doesn't learn violent flips
+  - extra penalties on joint speed and body spin, so it doesn't learn violent flips
   - the assist: an upward pelvis force that fades on a curriculum (see command.py)
   - bigger contact buffers: a lying robot touches the ground in many places at once
 Policy inputs: body rotation speed, gravity direction, joint angles and speeds, last
@@ -49,7 +49,7 @@ def g1_getup_env(
     head_height_weight: float = 1.0,
     upright_weight: float = 0.5,
     stand_pose_weight: float = 0.5,
-    action_rate_weight: float = -0.05,
+    action_rate_weight: float = -0.01,
     joint_vel_weight: float = -1e-3,
     ang_vel_weight: float = -0.02,
     self_collision_weight: float = -0.1,
@@ -68,7 +68,10 @@ def g1_getup_env(
       carries about 60% of its weight). It moves down/up by assist_step_n after each
       round of episodes when the success rate is above 80% / below 30%.
     head_height_weight, upright_weight, stand_pose_weight: the three task rewards in mdp.py.
-    action_rate_weight, joint_vel_weight, ang_vel_weight: smoothness penalties.
+    action_rate_weight, joint_vel_weight, ang_vel_weight: smoothness penalties. The action
+      rate weight matches walking's -0.01: at -0.05 early random motion cost more per step
+      than standing earns, which would teach the robot to lie still. Smooth out jerky
+      motion in a later fine-tuning run by raising it.
     self_collision_weight: Penalty on the robot touching itself. Lighter than walking's
       -1.0: lying and pushing up, limbs touch the body far more often (~0.9 of steps in
       the first check vs. almost never while walking).
