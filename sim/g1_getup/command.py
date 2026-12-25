@@ -15,6 +15,9 @@ GetUpResetter extends v1's VelocityCommandResetter with:
     height, shrunk on a curriculum. After each round of episodes (as many as there are
     worlds) the success rate decides: above assist_up -> lower the force one step;
     below assist_down -> raise it one step (never above the starting force)
+  - easy starts (easy_prob > 0): that share of episodes starts from a squat or half-kneel
+    in easy_poses.npz instead, so the policy experiences standing early on. They don't
+    count towards the success rate, which only measures getting up from the floor
 """
 
 from collections.abc import Mapping
@@ -63,7 +66,9 @@ class GetUpResetter(v1.VelocityCommandResetter):
 
   def __init__(self, *, poses_path: str, assist_start_n: float = 200.0, assist_step_n: float = 10.0,
                assist_up: float = 0.8, assist_down: float = 0.3, stand_height: float = 0.65,
-               stand_tilt_cos: float = 0.9, pelvis_body: str = "pelvis", **kwargs) -> None:
+               stand_tilt_cos: float = 0.9, pelvis_body: str = "pelvis",
+               assist_cutoff: float | None = None, easy_poses_path: str = "",
+               easy_prob: float = 0.0, **kwargs) -> None:
     super().__init__(**kwargs)
     self._poses_path = poses_path
     self._assist_start = assist_start_n
@@ -71,6 +76,8 @@ class GetUpResetter(v1.VelocityCommandResetter):
     self._assist_up, self._assist_down = assist_up, assist_down
     self._stand_h, self._stand_cos = stand_height, stand_tilt_cos
     self._pelvis_body = pelvis_body
+    self._cutoff = stand_height if assist_cutoff is None else assist_cutoff  # no lift above this pelvis height
+    self._easy_path, self._easy_prob = easy_poses_path, easy_prob
     self._poses = None
 
   def on_startup(self) -> None:
@@ -80,9 +87,13 @@ class GetUpResetter(v1.VelocityCommandResetter):
       return
     sim = self._env.device_layer.sim
     n, d = self._env.nworld, sim.data.qpos.device
-    p = np.load(self._poses_path)
-    assert list(p["joint_names"]) == list(self._joint_names), "fallen_poses.npz joint order differs; rerun poses.py"
-    self._poses = {k: torch.tensor(p[k], device=d) for k in ("root_pos", "root_quat", "joint_pos")}
+    pools = [self._load(self._poses_path)]
+    self._n_fallen = len(pools[0]["root_pos"])
+    if self._easy_prob > 0:
+      pools.append(self._load(self._easy_path))
+    # one table: fallen poses first, then easy ones
+    self._poses = {k: torch.tensor(np.concatenate([p[k] for p in pools]), device=d) for k in pools[0]}
+    self._easy = torch.zeros(n, dtype=torch.bool, device=d)  # this episode started half-up
     self._pelvis_id = int(sim.mj_model.body(self._pelvis_body).id)
     self._last_h = torch.zeros(n, device=d)  # pelvis height / tilt on the latest step
     self._last_gz = torch.zeros(n, device=d)
@@ -90,9 +101,14 @@ class GetUpResetter(v1.VelocityCommandResetter):
     self._round_ok, self._round_n = 0.0, 0
     self._producer().assist_n = self._assist_start
 
+  def _load(self, path: str) -> dict[str, np.ndarray]:
+    p = np.load(path)
+    assert list(p["joint_names"]) == list(self._joint_names), f"{path}: joint order differs; make the poses again"
+    return {k: p[k] for k in ("root_pos", "root_quat", "joint_pos")}
+
   def _judge(self, env_mask: torch.Tensor) -> None:
     """Score the episodes that just ended; after a full round, move the assist."""
-    judged = env_mask & self._started
+    judged = env_mask & self._started & ~self._easy
     if not bool(judged.any()):
       return
     ok = (self._last_h > self._stand_h) & (self._last_gz < -self._stand_cos)
@@ -118,7 +134,12 @@ class GetUpResetter(v1.VelocityCommandResetter):
 
     data = self._env.device_layer.sim.data
     n, d, fq, fv = self._env.nworld, data.qpos.device, self._fq, self._fv
-    idx = torch.randint(0, self._poses["root_pos"].shape[0], (n,), device=d)
+    idx = torch.randint(0, self._n_fallen, (n,), device=d)
+    if self._easy_prob > 0:
+      easy = torch.rand(n, device=d) < self._easy_prob
+      n_easy = self._poses["root_pos"].shape[0] - self._n_fallen
+      idx = torch.where(easy, self._n_fallen + torch.randint(0, n_easy, (n,), device=d), idx)
+      self._easy = torch.where(env_mask, easy, self._easy)
     yaw = (torch.rand(n, device=d) * 2 - 1) * self._yaw_range
     zeros = torch.zeros(n, device=d)
     turn = pg_math.quat_from_euler_xyz(zeros, zeros, yaw)
@@ -148,5 +169,5 @@ class GetUpResetter(v1.VelocityCommandResetter):
     assist = self._producer().assist_n
     if assist <= 0:
       return
-    lift = torch.where(self._last_h < self._stand_h, assist, 0.0)  # no lift once standing
+    lift = torch.where(self._last_h < self._cutoff, assist, 0.0)
     data.xfrc_applied[:, self._pelvis_id, 2] = lift.to(data.xfrc_applied.dtype)

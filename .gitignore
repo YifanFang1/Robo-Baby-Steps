@@ -25,6 +25,7 @@ checkpoints/
 *.pth
 *.npz
 !sim/g1_getup/fallen_poses.npz
+!sim/g1_getup/easy_poses.npz
 *.mp4
 *.gif
 

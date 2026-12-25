@@ -69,6 +69,17 @@ def stand_pose(f: F, default_joint_pos: torch.Tensor, sigma: float = 1.0) -> tor
   return is_standing(f) * torch.exp(-torch.sum(torch.square(dq), dim=1) / sigma)
 
 
+def rise(f: F, low: float = 0.5, high: float = 0.72) -> torch.Tensor:
+  """Reward for the last stretch, from kneeling to standing: 0 up to pelvis height `low`
+  (a tall kneel), 1 at `high` (standing), times how upright the pelvis is.
+
+  Run 1 stopped at a tall kneel, where head_height and upright already paid ~65% of the
+  standing reward. With this term (weight 2) a kneel earns about a third.
+  """
+  h = torch.clamp((f["loco/base_height"] - low) / (high - low), 0.0, 1.0)
+  return h * upright(f)
+
+
 # ---- regularizers (written; weights in task.py) ----
 
 def joint_vel_l2(f: F) -> torch.Tensor:

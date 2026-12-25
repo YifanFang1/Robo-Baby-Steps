@@ -38,6 +38,7 @@ from . import command
 from . import mdp
 
 POSES_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fallen_poses.npz")
+EASY_POSES_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "easy_poses.npz")
 
 
 def g1_getup_env(
@@ -49,6 +50,9 @@ def g1_getup_env(
     head_height_weight: float = 1.0,
     upright_weight: float = 0.5,
     stand_pose_weight: float = 0.5,
+    rise_weight: float = 0.0,
+    assist_cutoff: float = 0.65,
+    easy_prob: float = 0.0,
     action_rate_weight: float = -0.01,
     joint_vel_weight: float = -1e-3,
     ang_vel_weight: float = -0.02,
@@ -68,6 +72,13 @@ def g1_getup_env(
       carries about 60% of its weight). It moves down/up by assist_step_n after each
       round of episodes when the success rate is above 80% / below 30%.
     head_height_weight, upright_weight, stand_pose_weight: the three task rewards in mdp.py.
+    rise_weight: Extra reward for going from a tall kneel to standing (mdp.rise; 0 = off).
+    assist_cutoff: Pelvis height in m above which the assist switches off.
+    easy_prob: Share of training episodes that start in a squat or half-kneel
+      (easy_poses.npz) instead of fallen. Always 0 in play.
+    Defaults of these three reproduce run 1 (2026-12-25), which stopped at a tall kneel.
+    Run 2 uses rise_weight=2, assist_cutoff=2 (the lift stays on while standing and only
+    the curriculum removes it), easy_prob=0.33, and PPO entropy_coef 0.01 (was 0.005).
     action_rate_weight, joint_vel_weight, ang_vel_weight: smoothness penalties. The action
       rate weight matches walking's -0.01: at -0.05 early random motion cost more per step
       than standing earns, which would teach the robot to lie still. Smooth out jerky
@@ -132,6 +143,9 @@ def g1_getup_env(
                            force_threshold=10.0, weight=self_collision_weight),
   }
 
+  if rise_weight:
+    rewards["rise"] = R(mdp.rise, weight=rise_weight)
+
   metrics = {
       "getup/head_height": config.Metric(mdp.metric_head_height, reduce="last"),
       "getup/standing": config.Metric(mdp.metric_standing, reduce="last"),
@@ -169,6 +183,9 @@ def g1_getup_env(
           poses_path=poses_path,
           assist_start_n=assist_start_n if (assist and not play) else 0.0,
           assist_step_n=assist_step_n,
+          assist_cutoff=assist_cutoff,
+          easy_poses_path=EASY_POSES_PATH,
+          easy_prob=0.0 if play else easy_prob,
           joint_names=g1_device.JOINT_NAMES,
           default_joint_pos=g1_device.KNEES_BENT_JOINT_POS,
           root_pos=g1_device.KNEES_BENT_ROOT_POS,

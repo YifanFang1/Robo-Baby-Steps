@@ -31,6 +31,9 @@ from rsl_rl import runners as rsl_rl_runners  # noqa: E402
 from nav import controllers  # noqa: E402
 
 DT = g1v.task.CONTROL_DT
+# Start on the terrain's flat part (its 16 m border plus the first row of tiles), with 12 m
+# of flat ground in front and behind. The default spawn tile is only flat for 4 m ahead.
+START_XY = (12.0, 40.0)
 LIMITS = {k: v for k, v in g1v.task.COMMAND_RANGES.items()}  # vx, vy, wz training ranges
 
 
@@ -79,6 +82,8 @@ def main():
   producer = u.task_layer.get_component_by_name("velocity_command")
   data = u.device_layer.sim.data
   fq = int(u.device_layer.sim.mj_model.joint("floating_base_joint").qposadr[0])
+
+  data.qpos[0, fq:fq + 2] = torch.tensor(START_XY, dtype=data.qpos.dtype)
 
   def pose():
     q = data.qpos[0]
