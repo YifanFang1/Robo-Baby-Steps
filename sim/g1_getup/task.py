@@ -53,6 +53,9 @@ def g1_getup_env(
     rise_weight: float = 0.0,
     assist_cutoff: float = 0.65,
     easy_prob: float = 0.0,
+    fast_body_weight: float = 0.0,
+    fast_joints_weight: float = 0.0,
+    slow_ramp_steps: int = 0,
     action_rate_weight: float = -0.01,
     joint_vel_weight: float = -1e-3,
     ang_vel_weight: float = -0.02,
@@ -79,6 +82,11 @@ def g1_getup_env(
     Defaults of these three reproduce run 1 (2026-12-25), which stopped at a tall kneel.
     Run 2 uses rise_weight=2, assist_cutoff=2 (the lift stays on while standing and only
     the curriculum removes it), easy_prob=0.33, and PPO entropy_coef 0.01 (was 0.005).
+    fast_body_weight, fast_joints_weight: Penalties on pelvis/torso speed above 0.5 m/s and
+      joint speed above 4 rad/s (0 = off). Run 2 stands up in ~0.5 s, too violent for a
+      real robot; run 3 fine-tunes it with these.
+    slow_ramp_steps: Ramp those two penalties from 0 to full over this many control steps
+      (24 per training iteration). 0 = full strength from the start.
     action_rate_weight, joint_vel_weight, ang_vel_weight: smoothness penalties. The action
       rate weight matches walking's -0.01: at -0.05 early random motion cost more per step
       than standing earns, which would teach the robot to lie still. Smooth out jerky
@@ -121,6 +129,7 @@ def g1_getup_env(
       fixed_command=(0.0, 0.0, 0.0),  # unused; the producer is kept for its body features
       gait_period_s=1.0,
       step_dt=v1.CONTROL_DT,
+      slow_ramp_steps=0 if play else slow_ramp_steps,
   )
   action_history_comp = config.Component(
       action_history.ActionHistory, key="action", history_length=1, feature_shape=(nj,))
@@ -146,7 +155,14 @@ def g1_getup_env(
   if rise_weight:
     rewards["rise"] = R(mdp.rise, weight=rise_weight)
 
+  if fast_body_weight:
+    rewards["fast_body"] = R(mdp.fast_body, weight=fast_body_weight)
+  if fast_joints_weight:
+    rewards["fast_joints"] = R(mdp.fast_joints, weight=fast_joints_weight)
+
   metrics = {
+      "getup/peak_speed": config.Metric(mdp.metric_body_speed, reduce="last"),
+      "getup/slow_ramp": config.Metric(mdp.metric_slow_ramp, reduce="last"),
       "getup/head_height": config.Metric(mdp.metric_head_height, reduce="last"),
       "getup/standing": config.Metric(mdp.metric_standing, reduce="last"),
       "getup/assist_n": config.Metric(mdp.metric_assist, reduce="last"),

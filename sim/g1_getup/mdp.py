@@ -92,6 +92,21 @@ def ang_vel_l2(f: F) -> torch.Tensor:
   return torch.sum(torch.square(f["loco/base_ang_vel_b"]), dim=1)
 
 
+# ---- slow-down penalties (run 3): only speed above a comfortable limit costs anything ----
+
+def fast_body(f: F, limit: float = 0.5) -> torch.Tensor:
+  """Squared speed of the pelvis and torso above `limit` m/s, summed. Rising from the floor
+  to standing moves the pelvis ~0.65 m, so staying under 0.5 m/s takes over a second."""
+  over = torch.clamp(f["getup/body_speed"] - limit, min=0.0)
+  return f["getup/slow_ramp"] * torch.sum(torch.square(over), dim=1)
+
+
+def fast_joints(f: F, limit: float = 4.0) -> torch.Tensor:
+  """Squared joint speed above `limit` rad/s, summed over the joints."""
+  over = torch.clamp(f["robot/joint_vel"].abs() - limit, min=0.0)
+  return f["getup/slow_ramp"] * torch.sum(torch.square(over), dim=1)
+
+
 # ---- metrics ----
 
 def metric_head_height(f: F) -> torch.Tensor:
@@ -100,6 +115,14 @@ def metric_head_height(f: F) -> torch.Tensor:
 
 def metric_standing(f: F) -> torch.Tensor:
   return is_standing(f)
+
+
+def metric_body_speed(f: F) -> torch.Tensor:
+  return f["getup/peak_speed"]
+
+
+def metric_slow_ramp(f: F) -> torch.Tensor:
+  return f["getup/slow_ramp"]
 
 
 def metric_assist(f: F) -> torch.Tensor:

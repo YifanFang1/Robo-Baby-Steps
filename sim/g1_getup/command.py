@@ -5,6 +5,10 @@ unused; we keep it for the shared locomotion features: base height, projected gr
 body velocities, foot contacts) and adds:
   - getup/head_height: height of the head (a point 0.43 m up the torso, where the G1's
     head collision sphere sits; 1.23 m in the default standing pose)
+  - getup/body_speed: speed of the pelvis and the torso, m/s; getup/peak_speed: the fastest
+    the pelvis has moved so far this episode (logging)
+  - getup/slow_ramp: 0 -> 1 over the first slow_ramp_steps control steps, scales the
+    slow-down penalties so they start gently (always 1 when the ramp is off)
   - getup/assist and getup/success_rate: the current assist force and last round's
     success rate, for the critic and for logging
 
@@ -37,16 +41,29 @@ HEAD_OFFSET = (0.0, 0.0, 0.43)  # head collision sphere, in the torso frame
 
 class GetUpProducer(v1.VelocityCommandProducer):
 
-  def __init__(self, **kwargs) -> None:
+  def __init__(self, *, slow_ramp_steps: int = 0, **kwargs) -> None:
     super().__init__(**kwargs)
+    self._ramp_steps, self._steps = slow_ramp_steps, 0
+    self.peak_speed = torch.zeros(self._nworld, device=self._device)
     self.assist_n = 0.0  # set by GetUpResetter
     self.success_rate = 0.0
     self._head = torch.tensor(HEAD_OFFSET, device=self._device)
 
+  def reset_worlds(self, env_mask: torch.Tensor) -> None:
+    super().reset_worlds(env_mask)
+    self.peak_speed[:] = torch.where(env_mask, 0.0, self.peak_speed)
+
+  def on_step(self, required_features: Mapping[str, torch.Tensor]) -> None:
+    super().on_step(required_features)
+    self._steps += 1
+    speed = required_features[f"{self._bt}/body_lin_vel_w"].float()[:, v1.PELVIS].norm(dim=1)
+    self.peak_speed[:] = torch.maximum(self.peak_speed, speed)
+
   def produced_features_spec(self) -> Mapping[str, specs.Array]:
     out = dict(super().produced_features_spec())
-    for k in ("getup/head_height", "getup/assist", "getup/success_rate"):
+    for k in ("getup/head_height", "getup/assist", "getup/success_rate", "getup/peak_speed", "getup/slow_ramp"):
       out[k] = specs.Array(shape=(), dtype=np.float32)
+    out["getup/body_speed"] = specs.Array(shape=(2,), dtype=np.float32)
     return out
 
   def produce_features(self, required_features: Mapping[str, torch.Tensor]) -> Mapping[str, torch.Tensor]:
@@ -57,6 +74,11 @@ class GetUpProducer(v1.VelocityCommandProducer):
     head = pos + pg_math.quat_rotate(quat, self._head.expand(pos.shape[0], 3))
     n = self._nworld
     out["getup/head_height"] = head[:, 2]
+    vel = required_features[f"{bt}/body_lin_vel_w"].float()[:, [v1.PELVIS, TORSO]]
+    out["getup/body_speed"] = vel.norm(dim=2)
+    out["getup/peak_speed"] = self.peak_speed.clone()
+    ramp = 1.0 if self._ramp_steps <= 0 else min(1.0, self._steps / self._ramp_steps)
+    out["getup/slow_ramp"] = torch.full((n,), ramp, device=self._device)
     out["getup/assist"] = torch.full((n,), self.assist_n, device=self._device)
     out["getup/success_rate"] = torch.full((n,), self.success_rate, device=self._device)
     return out

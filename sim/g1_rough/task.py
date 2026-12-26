@@ -70,6 +70,7 @@ def g1_rough_env(
     shove_ease_s: float = 0.0,
     stand_reward_weight: float = 0.0,
     ramp_steps: int = 0,
+    end_on_fall: bool = True,
     xml_uri: str | None = None,
 ) -> config.Environment:
   """Environment config.
@@ -124,6 +125,8 @@ def g1_rough_env(
       1000 iterations). 0 = full strength from the start. Use with a warm start from v1:
       from scratch, full-strength forces and head penalty taught the robot to stand
       still instead of walking (first v1.5 run, 2026-12-20).
+    end_on_fall: End the episode when the robot falls. False lets a fallen robot stay down,
+      for running the get-up policy in this environment (nav/recover.py).
     xml_uri: Optional G1 MJCF override.
   """
   nj = g1_device.NUM_JOINTS
@@ -208,7 +211,7 @@ def g1_rough_env(
   if stand_pose_weight:
     rewards["stand_pose"] = R(mdp.stand_pose, default_joint_pos=default_q, weight=stand_pose_weight)
 
-  terminations = {
+  terminations = {} if not end_on_fall else {
       "base_too_low": config.Term(v1_mdp.term_base_too_low, min_height=0.35),
       "bad_orientation": config.Term(v1_mdp.term_bad_orientation, max_tilt_cos=0.5),
   }

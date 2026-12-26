@@ -9,6 +9,7 @@ starting from random fallen poses, and reports by starting side (back / front / 
   pose_err   mean joint distance from the default pose at the end (rad per joint), for
              successful robots: small = easy hand-over to the walking policy
   max_speed  mean of each robot's peak joint speed (rad/s): high = violent motion
+  max_body   mean of each robot's peak pelvis speed (m/s)
 
   python train/eval_getup.py --checkpoint runs/.../model_2999.pt
   python train/eval_getup.py --checkpoint ... --worlds 100 --seed 1
@@ -63,7 +64,7 @@ def main():
   original = tl.check_for_termination
   def hook(f):
     feats.update({k: f[k].clone() for k in ("loco/base_height", "loco/projected_gravity",
-                                             "robot/joint_pos", "robot/joint_vel")})
+                                             "robot/joint_pos", "robot/joint_vel", "getup/peak_speed")})
     return original(f)
   tl.check_for_termination = hook
 
@@ -107,6 +108,7 @@ def main():
         "pelvis_z": height[g].mean().item(),
         "pose_err": pose_err[g & held].mean().item(),
         "max_speed": max_speed[g].mean().item(),
+        "max_body": feats["getup/peak_speed"][g].mean().item(),
     })
   print(f"\nenv={g1g.ENV_ID} device={device} worlds={n} seconds={args.seconds} (no assist)")
   keys = [k for k in rows[0] if k not in ("start", "robots")]
